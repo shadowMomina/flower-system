@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flower Recommendation System</title>
+<style>
+body{margin:0;font-family:Georgia,serif;background:#f6f8f3;color:#243023}
+[hidden]{display:none!important}
+header{background:#35543b;color:#fff;display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:14px 5%;position:sticky;top:0}
+header b{margin-right:auto;font-size:1.5rem}main{padding:10px 5% 40px}
+button,input,select{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid #9aab96}
+button{background:#f4b6c6;border:0;cursor:pointer;color:#243023}button:hover{filter:brightness(.93)}button:disabled{background:#ddd;cursor:default}
+#gate{max-width:360px;margin:8vh auto;background:#fff;padding:28px;border-radius:18px;text-align:center}
+#gate input,#gate button{width:100%;box-sizing:border-box;margin:5px 0}.link{background:none;text-decoration:underline}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px}
+.card{background:#fff;border:1px solid #dfe6da;border-radius:16px;padding:14px;text-align:center}
+.pic{font-size:60px;border-radius:12px;padding:10px;cursor:pointer}
+.err{color:#a3231d;font-weight:bold}
+dialog{border:0;border-radius:14px;width:min(420px,90vw)}dialog::backdrop{background:#0008}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#243023;color:#fff;padding:10px 18px;border-radius:30px}
+</style></head><body>
+<section id="gate" hidden><div style="font-size:54px">💐</div><h2 id="title">Login</h2>
+<form id="authForm"><input id="uname" placeholder="Name" hidden><input id="email" type="email" placeholder="Email" required><input id="password" type="password" placeholder="Password" required>
+<p class="err" id="authMsg"></p><button id="go">Login</button></form>
+<button class="link" id="switch">New user? Register</button></section>
+
+<div id="app" hidden>
+<header><b>💐 Flower Recommendation System</b><span id="who"></span><button id="cartBtn">Cart (0)</button><button id="logout">Logout</button></header>
+<main>
+<h2>Recommended for you</h2><p id="why"></p><div class="grid" id="recs"></div>
+<h2>All flowers</h2>
+<div class="bar"><input id="q" placeholder="Search flowers"><select id="occ"><option value="">Any occasion</option></select><select id="col"><option value="">Any colour</option></select>
+<input id="max" type="number" min="0" placeholder="Maximum price"><select id="sort"><option value="">Sort: popular</option><option value="1">Price: low to high</option><option value="-1">Price: high to low</option></select><button id="clear">Clear filters</button></div>
+<p id="count"></p><div class="grid" id="list"></div>
+<h2>Order Status</h2><p id="status">No order yet.</p><button id="cancelBtn" hidden>Cancel Order</button>
+</main></div>
+
+<dialog id="cartBox"><h2>Your Cart</h2><div id="items"></div><h3 id="total"></h3><p class="err" id="cartMsg"></p>
+<button id="closeCart">Close</button> <button id="placeBtn">Place Order</button></dialog>
+<dialog id="info"><div id="detail"></div><button id="closeInfo">Close</button></dialog>
+<div id="toast" hidden></div>
+<script>
+// name | price | colour | occasions | available | picture
+const FLOWERS=`Red Rose|550|Red|Love,Wedding,Birthday|1|🌹
+White Lily|700|White|Wedding,Sympathy|1|⚜️
+Sunflower|300|Yellow|Birthday,Graduation|1|🌻
+Pink Carnation|350|Pink|Birthday,Love|1|🌸
+Tulip|650|Purple|Love,Birthday|0|🌷
+White Daisy|250|White|Birthday,Sympathy|1|🌼
+Orchid|900|Purple|Wedding,Love|1|🪻
+Red Hibiscus|200|Red|Birthday|1|🌺
+Yellow Rose|500|Yellow|Birthday,Graduation|1|🌹
+Pink Peony|850|Pink|Wedding,Love|1|🌸
+Jasmine|180|White|Wedding|1|🤍
+Marigold|150|Yellow|Wedding|1|🏵️
+Lavender|400|Purple|Sympathy,Love|1|🪻
+Mixed Bouquet|1200|Pink|Birthday,Graduation,Love|1|💐
+Lotus|450|Pink|Wedding,Sympathy|1|🪷
+White Rose|550|White|Wedding,Sympathy|1|🤍`.split("\n").map(l=>{const[name,price,colour,occ,ok,icon]=l.split("|");return{name,price:+price,colour,occ:occ.split(","),ok:ok==="1",icon};});
+const BG={Red:"#fde0e0",White:"#eef1ea",Yellow:"#fff3c4",Pink:"#fde6ef",Purple:"#ece3fa"};
+const $=id=>document.getElementById(id), find=n=>FLOWERS.find(f=>f.name===n);
+let cart={}, chosen=[], orderId=null, register=false;
+async function api(path,body){
+ const r=await fetch("/api/"+path,body&&{method:"POST",body:JSON.stringify(body)});
+ const d=await r.json(); if(!r.ok) throw Error(d.error); return d;
+}
+function toast(t){$("toast").textContent=t;$("toast").hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>$("toast").hidden=true,2000);}
+const card=f=>`<div class="card"><div class="pic" style="background:${BG[f.colour]}" data-info="${f.name}" title="View details">${f.icon}</div><h3>${f.name}</h3><p>Rs. ${f.price}<br>${f.ok?"Available":"Unavailable"}</p><button data-add="${f.name}" ${f.ok?"":"disabled"}>Add to Cart</button></div>`;
+function filter(){
+ const q=$("q").value.trim().toLowerCase(),o=$("occ").value,c=$("col").value,max=$("max").value===""?Infinity:+$("max").value,s=+$("sort").value;
+ const res=FLOWERS.filter(f=>f.name.toLowerCase().includes(q)&&(!o||f.occ.includes(o))&&(!c||f.colour===c)&&f.price<=max);
+ if(s)res.sort((a,b)=>s*(a.price-b.price));
+ $("count").textContent=res.length+" flowers shown";
+ $("list").innerHTML=res.map(card).join("")||"<p>No flower found</p>";
+ recommend();
+}
+// Score: chosen occasion 3, chosen colour 2, shared with flowers added earlier 1 each
+function recommend(){
+ const o=$("occ").value,c=$("col").value,max=$("max").value===""?Infinity:+$("max").value,past=chosen.map(find);
+ const score=f=>(f.occ.includes(o)?3:0)+(f.colour===c?2:0)+past.filter(p=>p.colour===f.colour||p.occ.some(x=>f.occ.includes(x))).length;
+ $("why").textContent=o||c||past.length?"Based on your filters and the flowers you added.":"Popular picks. Choose a filter or add a flower to personalise.";
+ $("recs").innerHTML=FLOWERS.filter(f=>f.ok&&f.price<=max&&!chosen.includes(f.name)).sort((a,b)=>score(b)-score(a)).slice(0,3).map(card).join("")||"<p>No recommendation in this price range.</p>";
+}
+function drawCart(){
+ const n=Object.keys(cart);
+ $("cartBtn").textContent=`Cart (${n.reduce((s,k)=>s+cart[k],0)})`;
+ $("items").innerHTML=n.map(k=>`<p>${k} (Rs. ${find(k).price}) <button data-n="${k}" data-q="-1">−</button> ${cart[k]} <button data-n="${k}" data-q="1">+</button></p>`).join("")||"<p>No items in the cart.</p>";
+ $("total").textContent="Total: Rs. "+n.reduce((s,k)=>s+find(k).price*cart[k],0);
+}
+function show(user){
+ $("gate").hidden=!!user; $("app").hidden=!user;
+ if(user){$("who").textContent="Hi, "+user;cart={};chosen=[];orderId=null;$("status").textContent="No order yet.";$("cancelBtn").hidden=true;reset();drawCart();}
+}
+function reset(){["q","occ","col","max","sort"].forEach(i=>$(i).value="");filter();}
+function mode(r,msg=""){
+ register=r;$("authForm").reset();$("authMsg").textContent=msg;$("uname").hidden=!r;
+ $("title").textContent=$("go").textContent=r?"Register":"Login";
+ $("switch").textContent=r?"Already registered? Login":"New user? Register";
+}
+$("switch").onclick=()=>mode(!register);
+$("authForm").onsubmit=async e=>{e.preventDefault();
+ try{const d=await api(register?"register":"login",{name:$("uname").value,email:$("email").value,password:$("password").value});
+  if(register)mode(false,d.message);else{mode(false);show(d.name);toast("Login successful.");}
+ }catch(x){$("authMsg").textContent=x.message;}};
+$("logout").onclick=async()=>{await api("logout",{});mode(false);show(null);};
+["q","max"].forEach(i=>$(i).oninput=filter);["occ","col","sort"].forEach(i=>$(i).onchange=filter);$("clear").onclick=reset;
+for(const[id,vals]of[["occ",["Wedding","Birthday","Love","Sympathy","Graduation"]],["col",Object.keys(BG)]])vals.forEach(v=>$(id).add(new Option(v)));
+$("cartBtn").onclick=()=>{$("cartMsg").textContent="";$("cartBox").showModal();};
+$("closeCart").onclick=()=>$("cartBox").close();$("closeInfo").onclick=()=>$("info").close();
+document.onclick=e=>{const{add,n,q,info}=e.target.dataset;
+ if(add){cart[add]=(cart[add]||0)+1;if(!chosen.includes(add))chosen.push(add);drawCart();recommend();toast(add+" added to cart");}
+ if(q){cart[n]+=+q;if(cart[n]<1)delete cart[n];drawCart();}
+ if(info){const f=find(info);$("detail").innerHTML=`<h2>${f.icon} ${f.name}</h2><p>Colour: ${f.colour}<br>Good for: ${f.occ.join(", ")}<br>Price: Rs. ${f.price}</p>`;$("info").showModal();}};
+$("placeBtn").onclick=async()=>{
+ if(!Object.keys(cart).length)return $("cartMsg").textContent="Your cart is empty. Add an item before placing an order.";
+ try{orderId=(await api("order",{items:cart})).id;cart={};drawCart();$("cartBox").close();
+  $("status").textContent=`Order ${orderId} has been placed successfully.`;$("cancelBtn").hidden=false;toast("Order placed: "+orderId);
+ }catch(x){$("cartMsg").textContent=x.message;}};
+$("cancelBtn").onclick=async()=>{try{$("status").textContent=(await api("cancel",{id:orderId})).message;$("cancelBtn").hidden=true;}catch(x){$("status").textContent=x.message;}};
+api("me").then(d=>show(d.name)).catch(()=>{show(null);$("authMsg").textContent="Server not running. Open start.bat.";});
+</script></body></html>
